@@ -2,3 +2,4 @@
 *.exe
 task2
 *.fifo
+Makefile

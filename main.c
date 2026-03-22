@@ -12,8 +12,9 @@
 typedef struct {
 	char *filename;
 	int error_code;
+	pid_t sender_pid;
+	char text[BUF_SIZE];
 } ThreadArgs;
-
 
 void* file_read(void *arg);
 void* file_write(void *arg);
@@ -54,30 +55,24 @@ int main(int argc, char **argv){
 void *file_read(void *arg){
 	ThreadArgs* fifo= (ThreadArgs*)arg;
 	char *filename = fifo->filename;
-	char buf[BUF_SIZE];
 	int f_read = open(filename, O_RDONLY);
 	if (f_read == -1){
 		perror("open error");
 		fifo->error_code = 1;
 		return NULL;
 	}
-	while(1){
-		ssize_t bytes_read = read(f_read, buf, BUF_SIZE - 1);
+	ssize_t bytes_read;
+	while ((bytes_read = read(f_read, fifo->text, BUF_SIZE - 1)) > 0){
 		if (bytes_read == -1){
 			perror("read error");
 			close(f_read);
 			fifo->error_code = 1;
 			break;
 		}
-		buf[bytes_read] = '\0';
-
-		printf("Я получил сообщение: %s\n", buf);
+		fifo->text[bytes_read] = '\0';
 		
-		if (strcmp(buf, "пока") == 0){
-			break;
-		}
-		
-	}
+		printf("Я получил сообщение: %s\n", fifo->text);
+	}	
 	close(f_read);
 	return NULL;
 }
@@ -85,24 +80,24 @@ void *file_read(void *arg){
 void *file_write(void *arg){
 	ThreadArgs* fifo = (ThreadArgs*)arg;
 	char *filename = fifo->filename;
-	char buf[BUF_SIZE];
+	fifo->sender_pid = getpid();
 	int f_write = open(filename, O_WRONLY);
 	if (f_write == -1){
 		perror("open error");
 		fifo->error_code = 1;
 		return NULL;
 	}
-	while(1) {
-		fgets(buf, BUF_SIZE, stdin);
-		buf[strcspn(buf, "\n")] = '\0';
-		if (write(f_write, buf, strlen(buf) + 1) == -1){
+	while (1) {
+		fgets(fifo->text, BUF_SIZE, stdin);
+		fifo->text[strcspn(fifo->text, "\n")] = '\0';
+		if (write(f_write, fifo->text, strlen(fifo->text) + 1) == -1){
 			perror("write_error");
 			close(f_write);
 			fifo->error_code = 1;
 			break;
 		}
 
-		if (strcmp(buf, "пока") == 0){
+		if (strcmp(fifo->text, "пока") == 0){
 			break;
 		}
 	}
