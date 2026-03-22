@@ -69,16 +69,17 @@ void *file_read(void *arg){
 			fifo->error_code = 1;
 			break;
 		}
-		buf[BUF_SIZE] = '\0';
+		buf[bytes_read] = '\0';
 
 		printf("Я получил сообщение: %s\n", buf);
 		
-		if (strcmp(buf, "пока")){
+		if (strcmp(buf, "пока") == 0){
 			break;
 		}
 		
 	}
 	close(f_read);
+	return NULL;
 }
 
 void *file_write(void *arg){
@@ -94,7 +95,7 @@ void *file_write(void *arg){
 	while(1) {
 		fgets(buf, BUF_SIZE, stdin);
 		buf[strcspn(buf, "\n")] = '\0';
-		if (write(f_write, buf, strlen(buf) + 1)){
+		if (write(f_write, buf, strlen(buf) + 1) == -1){
 			perror("write_error");
 			close(f_write);
 			fifo->error_code = 1;
@@ -106,6 +107,7 @@ void *file_write(void *arg){
 		}
 	}
 	close(f_write);
+	return NULL;
 }
 
 
