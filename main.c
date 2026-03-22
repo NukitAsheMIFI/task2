@@ -1,0 +1,111 @@
+#include <stdio.h>
+#include <sys/stat.h>
+#include <sys/types.h>
+#include <errno.h>
+#include <pthread.h>
+#include <unistd.h>
+#include <stdlib.h>
+#include <fcntl.h>
+#include <string.h>
+#define BUF_SIZE 256
+
+typedef struct {
+	char *filename;
+	int error_code;
+} ThreadArgs;
+
+
+void* file_read(void *arg);
+void* file_write(void *arg);
+
+int main(int argc, char **argv){
+	if (argc < 2){
+		printf("вы не ввели название файла");
+		return 1;
+	}
+	char *filename = argv[1];
+	ThreadArgs fifo;
+	fifo.filename = filename;
+	fifo.error_code = 0;
+	if (mkfifo(filename, 0666) == -1) { //чтение и запись разрешены всем
+		if (errno != EEXIST) {
+			perror("mkfifo error");
+			exit(EXIT_FAILURE);
+		}
+	}
+	pthread_t *threads = malloc(2 * sizeof(pthread_t));
+	int res = pthread_create(&threads[0], NULL, file_read, &fifo);
+	if (res!=0){
+		perror("pthread_create error");
+		return 1;
+	}
+	res = pthread_create(&threads[1], NULL, file_write, &fifo);
+	if (res!=0) {
+		printf("pthread_create error\n");
+		return 1;
+	}
+	for (int i = 0; i < 2; i++) {
+		pthread_join(threads[i], NULL);
+	}
+	unlink(filename);
+	return 0;
+}
+
+void *file_read(void *arg){
+	ThreadArgs* fifo= (ThreadArgs*)arg;
+	char *filename = fifo->filename;
+	char buf[BUF_SIZE];
+	int f_read = open(filename, O_RDONLY);
+	if (f_read == -1){
+		perror("open error");
+		fifo->error_code = 1;
+		return NULL;
+	}
+	while(1){
+		ssize_t bytes_read = read(f_read, buf, BUF_SIZE - 1);
+		if (bytes_read == -1){
+			perror("read error");
+			close(f_read);
+			fifo->error_code = 1;
+			break;
+		}
+		buf[BUF_SIZE] = '\0';
+
+		printf("Я получил сообщение: %s\n", buf);
+		
+		if (strcmp(buf, "пока")){
+			break;
+		}
+		
+	}
+	close(f_read);
+}
+
+void *file_write(void *arg){
+	ThreadArgs* fifo = (ThreadArgs*)arg;
+	char *filename = fifo->filename;
+	char buf[BUF_SIZE];
+	int f_write = open(filename, O_WRONLY);
+	if (f_write == -1){
+		perror("open error");
+		fifo->error_code = 1;
+		return NULL;
+	}
+	while(1) {
+		fgets(buf, BUF_SIZE, stdin);
+		buf[strcspn(buf, "\n")] = '\0';
+		if (write(f_write, buf, strlen(buf) + 1)){
+			perror("write_error");
+			close(f_write);
+			fifo->error_code = 1;
+			break;
+		}
+
+		if (strcmp(buf, "пока") == 0){
+			break;
+		}
+	}
+	close(f_write);
+}
+
+

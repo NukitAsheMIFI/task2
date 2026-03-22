@@ -1,0 +1,4 @@
+*.o
+*.exe
+task2
+*.fifo
