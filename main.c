@@ -10,10 +10,10 @@
 #define BUF_SIZE 256
 
 typedef struct {
-	char *filename;
-	int error_code;
-	pid_t sender_pid;
-	char text[BUF_SIZE];
+	char filename[BUF_SIZE]; 
+	int error_code; 
+	pid_t sender_pid; //pid отправителя
+	char text[BUF_SIZE]; //массив, а не указатель, потому что в другом процессе адрес будет указывать в никуда 
 } ThreadArgs;
 
 void* file_read(void *arg);
@@ -26,7 +26,8 @@ int main(int argc, char **argv){
 	}
 	char *filename = argv[1];
 	ThreadArgs fifo;
-	fifo.filename = filename;
+	memset(&fifo, 0, sizeof(ThreadArgs)); //обнуление структуры
+	strcpy(fifo.filename, filename);
 	fifo.error_code = 0;
 	if (mkfifo(filename, 0666) == -1) { //чтение и запись разрешены всем
 		if (errno != EEXIST) {
@@ -61,17 +62,24 @@ void *file_read(void *arg){
 		fifo->error_code = 1;
 		return NULL;
 	}
-	ssize_t bytes_read;
-	while ((bytes_read = read(f_read, fifo->text, BUF_SIZE - 1)) > 0){
+	ThreadArgs incoming;
+	ssize_t bytes_read;	
+	while ((bytes_read = read(f_read, &incoming, sizeof(ThreadArgs))) > 0){
 		if (bytes_read == -1){
 			perror("read error");
 			close(f_read);
 			fifo->error_code = 1;
 			break;
 		}
-		fifo->text[bytes_read] = '\0';
+		if (incoming.sender_pid == getpid()){
+			printf("Здесь\n");
+			continue;
+		}
 		
-		printf("Я получил сообщение: %s\n", fifo->text);
+		printf("Я получил сообщение: %s\n", incoming.text);
+		if (strcmp(incoming.text, "пока") == 0){
+			break;
+		}
 	}	
 	close(f_read);
 	return NULL;
@@ -80,24 +88,26 @@ void *file_read(void *arg){
 void *file_write(void *arg){
 	ThreadArgs* fifo = (ThreadArgs*)arg;
 	char *filename = fifo->filename;
-	fifo->sender_pid = getpid();
 	int f_write = open(filename, O_WRONLY);
 	if (f_write == -1){
 		perror("open error");
 		fifo->error_code = 1;
 		return NULL;
 	}
+	char buf[BUF_SIZE];
+	fifo->sender_pid = getpid();
 	while (1) {
-		fgets(fifo->text, BUF_SIZE, stdin);
-		fifo->text[strcspn(fifo->text, "\n")] = '\0';
-		if (write(f_write, fifo->text, strlen(fifo->text) + 1) == -1){
+		fgets(buf, BUF_SIZE, stdin);
+		buf[strcspn(buf, "\n")] = '\0';
+		strcpy(fifo->text,buf);
+		if (write(f_write, fifo, sizeof(ThreadArgs)) == -1){
 			perror("write_error");
 			close(f_write);
 			fifo->error_code = 1;
 			break;
 		}
-
-		if (strcmp(fifo->text, "пока") == 0){
+		
+		if (strcmp(buf, "пока") == 0){
 			break;
 		}
 	}
