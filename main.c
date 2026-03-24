@@ -10,38 +10,49 @@
 #define BUF_SIZE 256
 
 typedef struct {
-	char filename[BUF_SIZE]; 
-	int error_code; 
-	pid_t sender_pid; //pid отправителя
-	char text[BUF_SIZE]; //массив, а не указатель, потому что в другом процессе адрес будет указывать в никуда 
+	char read_fname[BUF_SIZE];
+	char write_fname[BUF_SIZE];
+	int error_code;  
 } ThreadArgs;
 
-void* file_read(void *arg);
-void* file_write(void *arg);
+void* read_func(void *arg);
+void* write_func(void *arg);
 
 int main(int argc, char **argv){
 	if (argc < 2){
 		printf("вы не ввели название файла");
 		return 1;
 	}
-	char *filename = argv[1];
-	ThreadArgs fifo;
-	memset(&fifo, 0, sizeof(ThreadArgs)); //обнуление структуры
-	strcpy(fifo.filename, filename);
-	fifo.error_code = 0;
-	if (mkfifo(filename, 0666) == -1) { //чтение и запись разрешены всем
-		if (errno != EEXIST) {
+	char *fifo_fname = argv[1];
+	ThreadArgs args;
+	memset(&args, 0, sizeof(ThreadArgs)); //обнуление структуры
+	
+	if (mkfifo(fifo_fname, 0666) == 0) { //чтение и запись разрешены всем
+		strcpy(args.write_fname, fifo_fname);
+		sprintf(args.read_fname, "%s_copy", fifo_fname);
+		if (mkfifo(args.read_fname, 0666) == -1 && errno != EEXIST) {
 			perror("mkfifo error");
-			exit(EXIT_FAILURE);
+			return 1;
 		}
+	} else if (errno == EEXIST){
+		strcpy(args.read_fname, fifo_fname);
+		sprintf(args.write_fname, "%s_copy", fifo_fname);
+		if (mkfifo(args.write_fname, 0666) == -1 && errno != EEXIST) {
+			perror("mkfifo error");
+			return 1;
+		}
+	} else {
+		perror("mkfifo error");
+		return 1;
 	}
+	
 	pthread_t *threads = malloc(2 * sizeof(pthread_t));
-	int res = pthread_create(&threads[0], NULL, file_read, &fifo);
+	int res = pthread_create(&threads[0], NULL, read_func, &args);
 	if (res!=0){
 		perror("pthread_create error");
 		return 1;
 	}
-	res = pthread_create(&threads[1], NULL, file_write, &fifo);
+	res = pthread_create(&threads[1], NULL, write_func, &args);
 	if (res!=0) {
 		printf("pthread_create error\n");
 		return 1;
@@ -49,35 +60,33 @@ int main(int argc, char **argv){
 	for (int i = 0; i < 2; i++) {
 		pthread_join(threads[i], NULL);
 	}
-	unlink(filename);
+	unlink(args.write_fname);
+	unlink(args.read_fname);
+	free(threads);
 	return 0;
 }
 
-void *file_read(void *arg){
-	ThreadArgs* fifo= (ThreadArgs*)arg;
-	char *filename = fifo->filename;
-	int f_read = open(filename, O_RDONLY);
+void *read_func(void *arg){
+	ThreadArgs* args= (ThreadArgs*)arg;
+	char *read_fname = args->read_fname;
+	int f_read = open(read_fname, O_RDONLY);
 	if (f_read == -1){
-		perror("open error");
-		fifo->error_code = 1;
+		perror("open for read error");
+		args->error_code = 1;
 		return NULL;
 	}
-	ThreadArgs incoming;
 	ssize_t bytes_read;	
-	while ((bytes_read = read(f_read, &incoming, sizeof(ThreadArgs))) > 0){
+	char buf[BUF_SIZE];
+	while ((bytes_read = read(f_read, buf, BUF_SIZE)) > 0){
 		if (bytes_read == -1){
 			perror("read error");
 			close(f_read);
-			fifo->error_code = 1;
+			args->error_code = 1;
 			break;
 		}
-		if (incoming.sender_pid == getpid()){
-			printf("Здесь\n");
-			continue;
-		}
 		
-		printf("Я получил сообщение: %s\n", incoming.text);
-		if (strcmp(incoming.text, "пока") == 0){
+		printf("Я получил сообщение: %s\n", buf);
+		if (strcmp(buf, "пока") == 0){
 			break;
 		}
 	}	
@@ -85,25 +94,23 @@ void *file_read(void *arg){
 	return NULL;
 }
 
-void *file_write(void *arg){
-	ThreadArgs* fifo = (ThreadArgs*)arg;
-	char *filename = fifo->filename;
-	int f_write = open(filename, O_WRONLY);
+void *write_func(void *arg){
+	ThreadArgs* args = (ThreadArgs*)arg;
+	char *write_fname = args->write_fname;
+	int f_write = open(write_fname, O_WRONLY);
 	if (f_write == -1){
-		perror("open error");
-		fifo->error_code = 1;
+		perror("open for write error");
+		args->error_code = 1;
 		return NULL;
 	}
 	char buf[BUF_SIZE];
-	fifo->sender_pid = getpid();
 	while (1) {
 		fgets(buf, BUF_SIZE, stdin);
 		buf[strcspn(buf, "\n")] = '\0';
-		strcpy(fifo->text,buf);
-		if (write(f_write, fifo, sizeof(ThreadArgs)) == -1){
+		if (write(f_write, buf, strlen(buf) + 1) == -1){
 			perror("write_error");
 			close(f_write);
-			fifo->error_code = 1;
+			args->error_code = 1;
 			break;
 		}
 		
