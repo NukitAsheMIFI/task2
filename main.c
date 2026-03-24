@@ -12,7 +12,6 @@
 typedef struct {
 	char read_fname[BUF_SIZE];
 	char write_fname[BUF_SIZE];
-	int error_code;  
 } ThreadArgs;
 
 void* read_func(void *arg);
@@ -72,7 +71,7 @@ void *read_func(void *arg){
 	int f_read = open(read_fname, O_RDONLY);
 	if (f_read == -1){
 		perror("open for read error");
-		args->error_code = 1;
+		exit(EXIT_FAILURE);
 		return NULL;
 	}
 	ssize_t bytes_read;	
@@ -81,8 +80,7 @@ void *read_func(void *arg){
 		if (bytes_read == -1){
 			perror("read error");
 			close(f_read);
-			args->error_code = 1;
-			break;
+			exit(EXIT_FAILURE);
 		}
 		
 		printf("Я получил сообщение: %s\n", buf);
@@ -100,7 +98,7 @@ void *write_func(void *arg){
 	int f_write = open(write_fname, O_WRONLY);
 	if (f_write == -1){
 		perror("open for write error");
-		args->error_code = 1;
+		exit(EXIT_FAILURE);
 		return NULL;
 	}
 	char buf[BUF_SIZE];
@@ -110,8 +108,7 @@ void *write_func(void *arg){
 		if (write(f_write, buf, strlen(buf) + 1) == -1){
 			perror("write_error");
 			close(f_write);
-			args->error_code = 1;
-			break;
+			exit(EXIT_FAILURE);
 		}
 		
 		if (strcmp(buf, "пока") == 0){
