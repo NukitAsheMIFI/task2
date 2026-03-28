@@ -7,6 +7,7 @@
 #include <stdlib.h>
 #include <fcntl.h>
 #include <string.h>
+#include <signal.h>
 #define BUF_SIZE 256
 
 typedef struct {
@@ -16,6 +17,7 @@ typedef struct {
 
 void* read_func(void *arg);
 void* write_func(void *arg);
+void clean_all(int, void *arg);
 
 int main(int argc, char **argv){
 	if (argc < 2){
@@ -24,15 +26,16 @@ int main(int argc, char **argv){
 	}
 	char *fifo_fname = argv[1];
 	ThreadArgs args;
-	memset(&args, 0, sizeof(ThreadArgs)); //обнуление структуры
+	memset(&args, 0, sizeof(ThreadArgs)); 
 	
-	if (mkfifo(fifo_fname, 0666) == 0) { //чтение и запись разрешены всем
+	if (mkfifo(fifo_fname, 0666) == 0) { 
 		strcpy(args.write_fname, fifo_fname);
 		sprintf(args.read_fname, "%s_copy", fifo_fname);
 		if (mkfifo(args.read_fname, 0666) == -1 && errno != EEXIST) {
 			perror("mkfifo error");
 			return 1;
 		}
+	
 	} else if (errno == EEXIST){
 		strcpy(args.read_fname, fifo_fname);
 		sprintf(args.write_fname, "%s_copy", fifo_fname);
@@ -45,7 +48,7 @@ int main(int argc, char **argv){
 		return 1;
 	}
 	
-	pthread_t *threads = malloc(2 * sizeof(pthread_t));
+	pthread_t threads[2]; //статическое выделение памяти, чтобы не было проблем с free
 	int res = pthread_create(&threads[0], NULL, read_func, &args);
 	if (res!=0){
 		perror("pthread_create error");
@@ -59,9 +62,6 @@ int main(int argc, char **argv){
 	for (int i = 0; i < 2; i++) {
 		pthread_join(threads[i], NULL);
 	}
-	unlink(args.write_fname);
-	unlink(args.read_fname);
-	free(threads);
 	return 0;
 }
 
@@ -71,24 +71,29 @@ void *read_func(void *arg){
 	int f_read = open(read_fname, O_RDONLY);
 	if (f_read == -1){
 		perror("open for read error");
-		exit(EXIT_FAILURE);
+		clean_all(0, args);
+		kill(getpid(), SIGKILL);
 		return NULL;
 	}
 	ssize_t bytes_read;	
 	char buf[BUF_SIZE];
 	while ((bytes_read = read(f_read, buf, BUF_SIZE)) > 0){
-		if (bytes_read == -1){
-			perror("read error");
-			close(f_read);
-			exit(EXIT_FAILURE);
-		}
-		
 		printf("Я получил сообщение: %s\n", buf);
 		if (strcmp(buf, "пока") == 0){
-			break;
+			close(f_read);
+			clean_all(0, args);
+			kill(getpid(), SIGKILL);
 		}
-	}	
+	}
+	if (bytes_read == -1){
+		perror("read error");
+		close(f_read);
+		clean_all(0, args);
+		kill(getpid(), SIGKILL);
+	}
 	close(f_read);
+	clean_all(0, args);
+	kill(getpid(), SIGKILL);	
 	return NULL;
 }
 
@@ -98,25 +103,36 @@ void *write_func(void *arg){
 	int f_write = open(write_fname, O_WRONLY);
 	if (f_write == -1){
 		perror("open for write error");
-		exit(EXIT_FAILURE);
+		clean_all(0, args);
+		kill(getpid(), SIGKILL);
 		return NULL;
 	}
 	char buf[BUF_SIZE];
 	while (1) {
-		fgets(buf, BUF_SIZE, stdin);
-		buf[strcspn(buf, "\n")] = '\0';
+		if (fgets(buf, BUF_SIZE, stdin) == NULL){
+			close(f_write);
+			clean_all(0, args);
+			kill(getpid(), SIGKILL);
+		}
+		buf[strcspn(buf, "\n\r")] = '\0';
 		if (write(f_write, buf, strlen(buf) + 1) == -1){
 			perror("write_error");
 			close(f_write);
-			exit(EXIT_FAILURE);
+			clean_all(0, args);
+			kill(getpid(), SIGKILL);
 		}
 		
 		if (strcmp(buf, "пока") == 0){
-			break;
+			close(f_write);
+			clean_all(0, args);
+			kill(getpid(), SIGKILL);
 		}
 	}
-	close(f_write);
 	return NULL;
 }
 
-
+void clean_all(int, void *arg){
+	ThreadArgs *args = (ThreadArgs* )arg;
+	unlink(args->read_fname);
+	unlink(args->write_fname);
+}
